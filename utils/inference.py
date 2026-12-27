@@ -8,13 +8,11 @@ import os
 import time
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 os.environ.setdefault("KERAS_HOME", str(PROJECT_DIR / ".keras"))
-
-import numpy as np
-import tensorflow as tf
 
 MODELS_DIR = PROJECT_DIR / "models"
 MANIFESTS_DIR = PROJECT_DIR / "manifests"
@@ -31,24 +29,50 @@ def load_ensemble_config() -> dict:
     return json.loads((MODELS_DIR / "ensemble_config.json").read_text(encoding="utf-8"))
 
 
+def load_ood_stats() -> dict | None:
+    ood_path = MODELS_DIR / "ood_stats.npz"
+    if not ood_path.exists():
+        return None
+    raw = np.load(ood_path)
+    return {k: raw[k] for k in raw.files}
+
+
+def load_custom_cnn_model():
+    import tensorflow as tf
+
+    model = tf.keras.models.load_model(MODELS_DIR / "custom_cnn.keras")
+    gc.collect()
+    return model
+
+
+def load_mobilenet_models() -> tuple:
+    import tensorflow as tf
+
+    backbone = tf.keras.applications.MobileNetV2(
+        include_top=False, weights="imagenet", input_shape=(224, 224, 3), pooling="avg"
+    )
+    head = tf.keras.models.load_model(MODELS_DIR / "mobilenetv2_head.keras")
+    gc.collect()
+    return backbone, head
+
+
+def load_resnet_models() -> tuple:
+    import tensorflow as tf
+
+    backbone = tf.keras.applications.ResNet50(
+        include_top=False, weights="imagenet", input_shape=(224, 224, 3), pooling="avg"
+    )
+    head = tf.keras.models.load_model(MODELS_DIR / "resnet50_head.keras")
+    gc.collect()
+    return backbone, head
+
+
 def load_all_models() -> dict:
     """Load Custom CNN, MobileNetV2, ResNet50 (backbones + heads), and OOD stats."""
-    custom_cnn = tf.keras.models.load_model(MODELS_DIR / "custom_cnn.keras")
-    mob_backbone = tf.keras.applications.MobileNetV2(
-        include_top=False, weights="imagenet", input_shape=(224, 224, 3), pooling="avg"
-    )
-    mob_head = tf.keras.models.load_model(MODELS_DIR / "mobilenetv2_head.keras")
-
-    res_backbone = tf.keras.applications.ResNet50(
-        include_top=False, weights="imagenet", input_shape=(224, 224, 3), pooling="avg"
-    )
-    res_head = tf.keras.models.load_model(MODELS_DIR / "resnet50_head.keras")
-
-    ood_path = MODELS_DIR / "ood_stats.npz"
-    ood_stats = None
-    if ood_path.exists():
-        raw = np.load(ood_path)
-        ood_stats = {k: raw[k] for k in raw.files}
+    custom_cnn = load_custom_cnn_model()
+    mob_backbone, mob_head = load_mobilenet_models()
+    res_backbone, res_head = load_resnet_models()
+    ood_stats = load_ood_stats()
 
     gc.collect()
     return {
@@ -71,12 +95,12 @@ def _l2_norm(x: np.ndarray) -> np.ndarray:
 
 
 def _compute_ood_metrics(
-    res_feat_mean: np.ndarray,
-    mob_feat_mean: np.ndarray,
+    res_feat_mean: np.ndarray | None,
+    mob_feat_mean: np.ndarray | None,
     ood_stats: dict | None,
 ) -> tuple[float | None, float | None, float | None, float | None]:
     """Compute Mahalanobis distance and PCA residual norm in feature space."""
-    if ood_stats is None:
+    if ood_stats is None or res_feat_mean is None or mob_feat_mean is None:
         return None, None, None, None
 
     x_cat = np.hstack([_l2_norm(res_feat_mean), _l2_norm(mob_feat_mean)]).astype("float32")
@@ -124,60 +148,72 @@ def predict_image(
     conf_threshold: float = 0.80,
     use_ood_guard: bool = True,
 ) -> dict:
-    """Run inference for a PIL image, including Out-of-Distribution ('Tidak Cocok') check."""
+    """Run inference using whichever models are provided in `models`, plus OOD check."""
+    import tensorflow as tf
+
     classes = ensemble_cfg["classes"]
     weights = ensemble_cfg["weights"]
-    cnn_size = tuple(int(d) for d in models["custom_cnn"].input_shape[1:3])
+    by_model: dict[str, dict] = {}
 
-    def _run_cnn(batch: np.ndarray) -> tuple[np.ndarray, None]:
-        probs = models["custom_cnn"](batch, training=False).numpy()
-        return probs, None
+    p_cnn = None
+    p_mob = None
+    f_mob = None
+    p_res = None
+    f_res = None
 
-    def _run_mob(batch: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        x = tf.keras.applications.mobilenet_v2.preprocess_input(batch.copy())
-        feats = models["mob_backbone"](x, training=False).numpy()
-        probs = models["mob_head"](feats, training=False).numpy()
-        return probs, feats
+    if "custom_cnn" in models and models["custom_cnn"] is not None:
+        cnn_size = tuple(int(d) for d in models["custom_cnn"].input_shape[1:3])
 
-    def _run_res(batch: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        x = tf.keras.applications.resnet50.preprocess_input(batch.copy())
-        feats = models["res_backbone"](x, training=False).numpy()
-        probs = models["res_head"](feats, training=False).numpy()
-        return probs, feats
+        def _run_cnn(batch: np.ndarray) -> tuple[np.ndarray, None]:
+            probs = models["custom_cnn"](batch, training=False).numpy()
+            return probs, None
 
-    t0 = time.perf_counter()
-    p_cnn, _ = _forward_with_tta(pil_img, cnn_size, _run_cnn, use_tta)
-    t_cnn = (time.perf_counter() - t0) * 1000.0
+        t0 = time.perf_counter()
+        p_cnn, _ = _forward_with_tta(pil_img, cnn_size, _run_cnn, use_tta)
+        by_model["custom_cnn"] = {"probs": p_cnn, "latency_ms": (time.perf_counter() - t0) * 1000.0}
 
-    t1 = time.perf_counter()
-    p_mob, f_mob = _forward_with_tta(pil_img, (224, 224), _run_mob, use_tta)
-    t_mob = (time.perf_counter() - t1) * 1000.0
+    if "mob_backbone" in models and models["mob_backbone"] is not None:
 
-    t2 = time.perf_counter()
-    p_res, f_res = _forward_with_tta(pil_img, (224, 224), _run_res, use_tta)
-    t_res = (time.perf_counter() - t2) * 1000.0
+        def _run_mob(batch: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+            x = tf.keras.applications.mobilenet_v2.preprocess_input(batch.copy())
+            feats = models["mob_backbone"](x, training=False).numpy()
+            probs = models["mob_head"](feats, training=False).numpy()
+            return probs, feats
 
-    p_ens = (
-        weights["custom_cnn"] * p_cnn
-        + weights["mobilenetv2"] * p_mob
-        + weights["resnet50"] * p_res
-    )
+        t1 = time.perf_counter()
+        p_mob, f_mob = _forward_with_tta(pil_img, (224, 224), _run_mob, use_tta)
+        by_model["mobilenetv2"] = {"probs": p_mob, "latency_ms": (time.perf_counter() - t1) * 1000.0}
 
-    by_model = {
-        "custom_cnn": {"probs": p_cnn, "latency_ms": t_cnn},
-        "mobilenetv2": {"probs": p_mob, "latency_ms": t_mob},
-        "resnet50": {"probs": p_res, "latency_ms": t_res},
-        "ensemble": {"probs": p_ens, "latency_ms": t_cnn + t_mob + t_res},
-    }
+    if "res_backbone" in models and models["res_backbone"] is not None:
+
+        def _run_res(batch: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+            x = tf.keras.applications.resnet50.preprocess_input(batch.copy())
+            feats = models["res_backbone"](x, training=False).numpy()
+            probs = models["res_head"](feats, training=False).numpy()
+            return probs, feats
+
+        t2 = time.perf_counter()
+        p_res, f_res = _forward_with_tta(pil_img, (224, 224), _run_res, use_tta)
+        by_model["resnet50"] = {"probs": p_res, "latency_ms": (time.perf_counter() - t2) * 1000.0}
+
+    if p_mob is not None and p_res is not None:
+        w_cnn = weights["custom_cnn"] if p_cnn is not None else 0.0
+        p_ens = (
+            (w_cnn * p_cnn if p_cnn is not None else 0.0)
+            + weights["mobilenetv2"] * p_mob
+            + weights["resnet50"] * p_res
+        )
+        ens_lat = by_model["mobilenetv2"]["latency_ms"] + by_model["resnet50"]["latency_ms"]
+        if "custom_cnn" in by_model:
+            ens_lat += by_model["custom_cnn"]["latency_ms"]
+        by_model["ensemble"] = {"probs": p_ens, "latency_ms": ens_lat}
+
+    if selected_model not in by_model:
+        raise ValueError(f"Model '{selected_model}' belum dimuat untuk inferensi.")
 
     active_probs = by_model[selected_model]["probs"]
     top_idx = int(np.argmax(active_probs))
     confidence = float(active_probs[top_idx])
-
-    mob_idx = int(np.argmax(p_mob))
-    res_idx = int(np.argmax(p_res))
-    mob_conf = float(p_mob[mob_idx])
-    res_conf = float(p_res[res_idx])
 
     maha_dist, res_norm, maha_thr, res_thr = _compute_ood_metrics(
         f_res, f_mob, models.get("ood_stats")
@@ -189,14 +225,19 @@ def predict_image(
             rejection_reasons.append(
                 f"Confidence model ({confidence * 100:.1f}%) di bawah ambang batas kelayakan ({conf_threshold * 100:.0f}%)."
             )
-        if mob_idx != res_idx and (confidence < 0.90 or min(mob_conf, res_conf) < 0.65):
-            rejection_reasons.append(
-                f"Model utama tidak sepakat (MobileNetV2: {classes[mob_idx]} {mob_conf * 100:.1f}% vs ResNet50: {classes[res_idx]} {res_conf * 100:.1f}%)."
-            )
-        if min(mob_conf, res_conf) < 0.55 and selected_model in ("ensemble", "mobilenetv2", "resnet50"):
-            rejection_reasons.append(
-                f"Keyakinan salah satu backbone terlalu rendah ({min(mob_conf, res_conf) * 100:.1f}%)."
-            )
+        if p_mob is not None and p_res is not None:
+            mob_idx = int(np.argmax(p_mob))
+            res_idx = int(np.argmax(p_res))
+            mob_conf = float(p_mob[mob_idx])
+            res_conf = float(p_res[res_idx])
+            if mob_idx != res_idx and (confidence < 0.90 or min(mob_conf, res_conf) < 0.65):
+                rejection_reasons.append(
+                    f"Model utama tidak sepakat (MobileNetV2: {classes[mob_idx]} {mob_conf * 100:.1f}% vs ResNet50: {classes[res_idx]} {res_conf * 100:.1f}%)."
+                )
+            if min(mob_conf, res_conf) < 0.55 and selected_model in ("ensemble", "mobilenetv2", "resnet50"):
+                rejection_reasons.append(
+                    f"Keyakinan salah satu backbone terlalu rendah ({min(mob_conf, res_conf) * 100:.1f}%)."
+                )
         if maha_dist is not None and maha_thr is not None and maha_dist > maha_thr:
             rejection_reasons.append(
                 f"Jarak fitur visual ({maha_dist:.2f}) berada di luar distribusi 4 kelas yang dilatih (batas ≤ {maha_thr:.2f})."

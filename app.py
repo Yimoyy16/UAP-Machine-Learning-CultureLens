@@ -6,6 +6,15 @@ import json
 import sys
 from pathlib import Path
 
+import streamlit as st
+
+st.set_page_config(
+    page_title="CulturaLens AI — Klasifikasi Gambar Tema Culture",
+    page_icon="🏛️",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
 PROJECT_DIR = Path(__file__).resolve().parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
@@ -14,26 +23,22 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-import streamlit as st
 from PIL import Image
 
 from dataset_loader import build_cloud_lookup, load_available_manifest, load_manifest
 from utils.inference import (
     CLASS_DISPLAY,
-    load_all_models,
+    load_custom_cnn_model,
     load_ensemble_config,
+    load_mobilenet_models,
+    load_ood_stats,
+    load_resnet_models,
     predict_image,
 )
 
 RESULTS_DIR = PROJECT_DIR / "results"
 REPORTS_DIR = PROJECT_DIR / "reports"
-
-st.set_page_config(
-    page_title="CulturaLens AI — Klasifikasi Gambar Tema Culture",
-    page_icon="🏛️",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
+IS_CLOUD_LINUX = sys.platform.startswith("linux")
 
 CUSTOM_CSS = """
 <style>
@@ -126,9 +131,59 @@ MODEL_OPTIONS = {
 }
 
 
-@st.cache_resource(show_spinner="Memuat model Deep Learning (Custom CNN, MobileNetV2, ResNet50)...")
-def get_cached_models():
-    return load_all_models(), load_ensemble_config()
+@st.cache_resource(show_spinner="Memuat model Custom CNN...")
+def get_custom_cnn():
+    return load_custom_cnn_model()
+
+
+@st.cache_resource(show_spinner="Memuat model MobileNetV2...")
+def get_mobilenet():
+    return load_mobilenet_models()
+
+
+@st.cache_resource(show_spinner="Memuat model ResNet50...")
+def get_resnet50():
+    return load_resnet_models()
+
+
+@st.cache_resource
+def get_ood_stats():
+    return load_ood_stats()
+
+
+@st.cache_data
+def get_cached_ensemble_config() -> dict:
+    return load_ensemble_config()
+
+
+def get_models_for_inference(
+    selected_model: str,
+    use_ood_guard: bool,
+    compare_all: bool,
+) -> dict:
+    """Lazily load only the models required for the active configuration."""
+    models: dict = {}
+    need_cnn = compare_all or selected_model == "custom_cnn"
+    need_mob = compare_all or selected_model in ("ensemble", "mobilenetv2") or (
+        use_ood_guard and selected_model in ("ensemble", "resnet50")
+    )
+    need_res = compare_all or selected_model in ("ensemble", "resnet50") or (
+        use_ood_guard and selected_model == "ensemble"
+    )
+
+    if need_cnn:
+        models["custom_cnn"] = get_custom_cnn()
+    if need_mob:
+        mob_b, mob_h = get_mobilenet()
+        models["mob_backbone"] = mob_b
+        models["mob_head"] = mob_h
+    if need_res:
+        res_b, res_h = get_resnet50()
+        models["res_backbone"] = res_b
+        models["res_head"] = res_h
+    if use_ood_guard and need_mob and need_res:
+        models["ood_stats"] = get_ood_stats()
+    return models
 
 
 @st.cache_data
@@ -154,14 +209,53 @@ def get_reports_and_metrics():
     return comp_df, audit, summary
 
 
-def render_sidebar(summary: dict, comp_df: pd.DataFrame) -> tuple[str, bool, float, bool]:
+@st.cache_data
+def get_error_analysis_samples(inspect_key: str) -> tuple[int, int, list[dict]]:
+    """Compute misclassified summary and up to 6 displayable sample paths without holding large NPZ in memory."""
+    pred_npz_path = RESULTS_DIR / "test_predictions.npz"
+    if not pred_npz_path.is_file():
+        return 0, 0, []
+
+    preds_npz = np.load(pred_npz_path)
+    probs = preds_npz[inspect_key]
+    y_true = preds_npz["y_test"]
+    y_pred = np.argmax(probs, axis=1)
+    mis_idx = np.where(y_true != y_pred)[0]
+
+    test_df = load_manifest("test")
+    cloud_lookup = build_cloud_lookup()
+    classes = load_ensemble_config()["classes"]
+
+    samples: list[dict] = []
+    for idx_val in mis_idx:
+        idx = int(idx_val)
+        row = test_df.iloc[idx]
+        img_path = row["abs_path"] if Path(row["abs_path"]).is_file() else cloud_lookup.get(row["filepath"], "")
+        if img_path and Path(img_path).is_file():
+            samples.append(
+                {
+                    "img_path": img_path,
+                    "filepath": row["filepath"],
+                    "actual": classes[int(y_true[idx])],
+                    "predicted": classes[int(y_pred[idx])],
+                    "confidence": float(probs[idx, int(y_pred[idx])]),
+                }
+            )
+        if len(samples) >= 6:
+            break
+
+    return int(len(mis_idx)), int(len(y_true)), samples
+
+
+def render_sidebar(summary: dict, comp_df: pd.DataFrame) -> tuple[str, bool, float, bool, bool]:
     with st.sidebar:
         st.markdown("### ⚙️ Konfigurasi Inferensi")
+        default_model_idx = 2 if IS_CLOUD_LINUX else 0
         selected_label = st.selectbox(
             "Pilih Model Prediksi",
             list(MODEL_OPTIONS.keys()),
-            index=0,
-            help="Weighted Ensemble menggabungkan probabilitas Custom CNN, MobileNetV2, dan ResNet50.",
+            index=default_model_idx,
+            help="Weighted Ensemble menggabungkan MobileNetV2 & ResNet50. Di Cloud gratis, default memakai MobileNetV2 (97,10% akurasi) agar hemat RAM.",
         )
         use_tta = st.toggle(
             "Test-Time Augmentation (TTA)",
@@ -182,6 +276,11 @@ def render_sidebar(summary: dict, comp_df: pd.DataFrame) -> tuple[str, bool, flo
             disabled=not use_ood_guard,
             help="Jika keyakinan prediksi di bawah batas ini atau model tidak sepakat, gambar ditandai Tidak Cocok.",
         )
+        compare_all = st.toggle(
+            "Bandingkan Semua Model saat Prediksi",
+            value=not IS_CLOUD_LINUX,
+            help="Menjalankan Custom CNN, MobileNetV2, ResNet50, dan Ensemble sekaligus. Matikan di Cloud gratis agar hemat RAM.",
+        )
 
         st.divider()
         st.markdown("### 📌 Ringkasan Dataset")
@@ -199,16 +298,16 @@ def render_sidebar(summary: dict, comp_df: pd.DataFrame) -> tuple[str, bool, flo
         )
         st.caption("UMM Laboratorium Informatika • Modul Ujian Akhir v2.0")
 
-    return MODEL_OPTIONS[selected_label], use_tta, conf_threshold_pct / 100.0, use_ood_guard
+    return MODEL_OPTIONS[selected_label], use_tta, conf_threshold_pct / 100.0, use_ood_guard, compare_all
 
 
 def render_inference_tab(
-    models: dict,
     ensemble_cfg: dict,
     selected_model: str,
     use_tta: bool,
     conf_threshold: float,
     use_ood_guard: bool,
+    compare_all: bool,
 ) -> None:
     st.subheader("Klasifikasi Gambar Secara Langsung")
     source_mode = st.radio(
@@ -254,7 +353,7 @@ def render_inference_tab(
             return
 
     if pil_img is None:
-        st.info("Silakan unggah gambar atau pilih salah satu sampel uji untuk melihat hasil prediksi dari seluruh model.")
+        st.info("Silakan unggah gambar atau pilih salah satu sampel uji untuk melihat hasil prediksi model.")
         return
 
     col_img, col_res = st.columns([1, 1.35], gap="large")
@@ -263,7 +362,8 @@ def render_inference_tab(
         st.caption(f"Resolusi asli: {pil_img.size[0]} × {pil_img.size[1]} px | Mode: {pil_img.mode}")
 
     with col_res:
-        with st.spinner("Menjalankan inferensi multi-model..."):
+        models = get_models_for_inference(selected_model, use_ood_guard, compare_all)
+        with st.spinner("Menjalankan inferensi model..."):
             res = predict_image(
                 pil_img,
                 models,
@@ -330,7 +430,7 @@ def render_inference_tab(
         fig.update_traces(texttemplate="%{text:.2f}%", textposition="outside")
         st.plotly_chart(fig, width="stretch")
 
-        st.markdown("#### Perbandingan Prediksi Antar-Model")
+        st.markdown("#### Perbandingan Prediksi Model Aktif")
         comp_rows = []
         for k, label in [
             ("custom_cnn", "Custom CNN"),
@@ -338,6 +438,8 @@ def render_inference_tab(
             ("resnet50", "ResNet50"),
             ("ensemble", "Weighted Ensemble"),
         ]:
+            if k not in res["by_model"]:
+                continue
             info = res["by_model"][k]
             comp_rows.append(
                 {
@@ -444,52 +546,23 @@ def render_comparison_tab(comp_df: pd.DataFrame, ensemble_cfg: dict) -> None:
             fig_loss.update_layout(title="Kurva Loss per Epoch", xaxis_title="Epoch", yaxis_title="Loss", height=320)
             st.plotly_chart(fig_loss, width="stretch")
 
-    # Error analysis viewer
-    pred_npz_path = RESULTS_DIR / "test_predictions.npz"
-    if pred_npz_path.exists():
+    mis_count, total_count, samples = get_error_analysis_samples(inspect_key)
+    if total_count > 0:
         st.divider()
         st.subheader("Analisis Kesalahan Prediksi (Error Analysis)")
-        preds_npz = np.load(pred_npz_path)
-        test_df = get_cached_manifest("test")
-        probs = preds_npz[inspect_key]
-        y_true = preds_npz["y_test"]
-        y_pred = np.argmax(probs, axis=1)
-        mis_idx = np.where(y_true != y_pred)[0]
-        st.write(f"Jumlah kesalahan prediksi **{inspect_label}** pada test set: **{len(mis_idx)}** dari {len(y_true)} gambar ({(1 - len(mis_idx)/len(y_true))*100:.2f}% benar).")
-
-        if len(mis_idx) > 0:
-            classes = ensemble_cfg["classes"]
-            cloud_lookup = get_cached_cloud_lookup()
-            resolved_items = []
-            for idx_val in mis_idx:
-                idx = int(idx_val)
-                row = test_df.iloc[idx]
-                img_path = row["abs_path"] if Path(row["abs_path"]).is_file() else cloud_lookup.get(row["filepath"], "")
-                if img_path and Path(img_path).is_file():
-                    resolved_items.append((idx, img_path))
-                if len(resolved_items) >= 6:
-                    break
-
-            if resolved_items:
-                cols = st.columns(3)
-                for i, (idx, img_path) in enumerate(resolved_items):
-                    with cols[i % 3]:
-                        st.image(img_path, width="stretch")
-                        st.caption(
-                            f"Aktual: **{classes[int(y_true[idx])]}** | "
-                            f"Prediksi: **{classes[int(y_pred[idx])]}** ({probs[idx, int(y_pred[idx])]*100:.1f}%)"
-                        )
-            else:
-                err_rows = [
-                    {
-                        "File": test_df.iloc[int(i)]["filepath"],
-                        "Aktual": classes[int(y_true[int(i)])],
-                        "Prediksi": classes[int(y_pred[int(i)])],
-                        "Confidence": f"{probs[int(i), int(y_pred[int(i)])]*100:.1f}%",
-                    }
-                    for i in mis_idx[:10]
-                ]
-                st.dataframe(pd.DataFrame(err_rows), hide_index=True, width="stretch")
+        st.write(
+            f"Jumlah kesalahan prediksi **{inspect_label}** pada test set: **{mis_count}** "
+            f"dari {total_count} gambar ({(1 - mis_count / total_count) * 100:.2f}% benar)."
+        )
+        if samples:
+            cols = st.columns(3)
+            for i, s in enumerate(samples):
+                with cols[i % 3]:
+                    st.image(s["img_path"], width="stretch")
+                    st.caption(
+                        f"Aktual: **{s['actual']}** | "
+                        f"Prediksi: **{s['predicted']}** ({s['confidence']*100:.1f}%)"
+                    )
 
 
 def render_dataset_tab(audit: dict, summary: dict) -> None:
@@ -574,8 +647,8 @@ def main() -> None:
     )
 
     comp_df, audit, summary = get_reports_and_metrics()
-    models, ensemble_cfg = get_cached_models()
-    selected_model, use_tta, conf_threshold, use_ood_guard = render_sidebar(summary, comp_df)
+    ensemble_cfg = get_cached_ensemble_config()
+    selected_model, use_tta, conf_threshold, use_ood_guard, compare_all = render_sidebar(summary, comp_df)
 
     tab1, tab2, tab3, tab4 = st.tabs(
         [
@@ -587,7 +660,7 @@ def main() -> None:
     )
 
     with tab1:
-        render_inference_tab(models, ensemble_cfg, selected_model, use_tta, conf_threshold, use_ood_guard)
+        render_inference_tab(ensemble_cfg, selected_model, use_tta, conf_threshold, use_ood_guard, compare_all)
     with tab2:
         render_comparison_tab(comp_df, ensemble_cfg)
     with tab3:
