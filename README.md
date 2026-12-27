@@ -61,7 +61,7 @@ Proyek ini membangun sistem klasifikasi gambar multi-kelas berbasis *Deep Learni
    ```bash
    python -m streamlit run app.py
    ```
-   *(Atau di Windows/VS Code Terminal cukup jalankan `.\run_app.ps1` / `run_app.bat`.)*
+   *(Atau di Windows/VS Code Terminal cukup jalankan `.\run_app.ps1` / `run_app.bat` untuk akses lokal, dan `.\share_public.ps1` / `share_public.bat` untuk membagikan link publik via **Cloudflare Tunnel**.)*
 
 ---
 
@@ -122,6 +122,7 @@ Tiga model *Deep Learning* berbeda dan satu model *Ensemble* dibangun serta diba
 
 ## e. Tautan Demo Langsung
 
-- **Streamlit Community Cloud (Demo Publik 24 Jam)**: https://uap-machine-learning-culturelens-mjkd3u37kehtobjgzm6hid.streamlit.app/
+- **Demo Publik (Cloudflare Tunnel)**: https://medal-buttons-macintosh-genetics.trycloudflare.com *(aktif selama `share_public.bat` / server lokal berjalan)*
+- **Streamlit Community Cloud**: https://uap-machine-learning-culturelens-mjkd3u37kehtobjgzm6hid.streamlit.app/
 - **Repositori GitHub**: https://github.com/Yimoyy16/UAP-Machine-Learning-CultureLens
 - **Demo Lokal**: `http://localhost:8501` (setelah menjalankan `python -m streamlit run app.py` atau `.\run_app.bat`)
