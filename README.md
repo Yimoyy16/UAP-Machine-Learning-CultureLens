@@ -122,7 +122,7 @@ Tiga model *Deep Learning* berbeda dan satu model *Ensemble* dibangun serta diba
 
 ## e. Tautan Demo Langsung
 
-- **Demo Publik (Cloudflare Tunnel)**: https://governing-vast-modes-booth.trycloudflare.com *(aktif selama `share_public.bat` / server lokal berjalan)*
+- **Demo Publik (Cloudflare Tunnel)**: https://livecam-practical-note-treatments.trycloudflare.com *(aktif selama `share_public.bat` / server lokal berjalan)*
 - **Streamlit Community Cloud**: https://uap-machine-learning-culturelens-mjkd3u37kehtobjgzm6hid.streamlit.app/
 - **Repositori GitHub**: https://github.com/Yimoyy16/UAP-Machine-Learning-CultureLens
 - **Demo Lokal**: `http://localhost:8501` (setelah menjalankan `python -m streamlit run app.py` atau `.\run_app.bat`)
