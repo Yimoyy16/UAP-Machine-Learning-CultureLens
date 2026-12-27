@@ -1,0 +1,11 @@
+filepath,width,height,format,original_zip_entry
+data/unlabeled_predict/1.jpg,719,476,JPEG,test/test/classify/1.JPG
+data/unlabeled_predict/10.jpg,717,482,JPEG,test/test/classify/10.JPG
+data/unlabeled_predict/2.jpg,631,427,JPEG,test/test/classify/2.JPG
+data/unlabeled_predict/3.jpg,857,485,JPEG,test/test/classify/3.JPG
+data/unlabeled_predict/4.jpg,723,479,JPEG,test/test/classify/4.JPG
+data/unlabeled_predict/5.jpg,629,481,JPEG,test/test/classify/5.JPG
+data/unlabeled_predict/6.jpg,643,484,JPEG,test/test/classify/6.JPG
+data/unlabeled_predict/7.jpg,640,480,JPEG,test/test/classify/7.JPG
+data/unlabeled_predict/8.jpg,466,624,JPEG,test/test/classify/8.JPG
+data/unlabeled_predict/9.jpg,644,484,JPEG,test/test/classify/9.JPG

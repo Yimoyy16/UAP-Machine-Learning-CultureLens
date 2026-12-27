@@ -1,0 +1,37 @@
+{
+  "weights": {
+    "custom_cnn": 0.0,
+    "mobilenetv2": 0.25,
+    "resnet50": 0.75
+  },
+  "val_accuracy": 0.9801,
+  "classes": [
+    "architecture",
+    "art_and_culture",
+    "food_and_drinks",
+    "travel_and_adventure"
+  ],
+  "head_configs": {
+    "mobilenetv2": {
+      "input_size": [
+        224,
+        224
+      ],
+      "head_path": "models/mobilenetv2_head.keras"
+    },
+    "resnet50": {
+      "input_size": [
+        224,
+        224
+      ],
+      "head_path": "models/resnet50_head.keras"
+    },
+    "custom_cnn": {
+      "input_size": [
+        96,
+        96
+      ],
+      "model_path": "models/custom_cnn.keras"
+    }
+  }
+}

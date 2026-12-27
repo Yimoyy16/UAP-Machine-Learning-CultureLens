@@ -1,0 +1,5 @@
+model_key,model_name,test_accuracy,precision_macro,recall_macro,f1_macro,total_params,inference_ms_per_image
+custom_cnn,Custom CNN (From Scratch),0.7803,0.7893,0.7797,0.7755,64580,0.88
+mobilenetv2,MobileNetV2 (Transfer Learning),0.971,0.9711,0.9705,0.9707,2593092,16.95
+resnet50,ResNet50 (Transfer Learning),0.9745,0.9744,0.9743,0.9744,24385796,48.96
+ensemble,Weighted Ensemble (Soft Voting),0.9763,0.9762,0.9761,0.9761,27043468,66.78

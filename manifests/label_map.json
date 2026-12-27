@@ -1,0 +1,20 @@
+{
+  "classes": [
+    "architecture",
+    "art_and_culture",
+    "food_and_drinks",
+    "travel_and_adventure"
+  ],
+  "class_to_id": {
+    "architecture": 0,
+    "art_and_culture": 1,
+    "food_and_drinks": 2,
+    "travel_and_adventure": 3
+  },
+  "id_to_class": {
+    "0": "architecture",
+    "1": "art_and_culture",
+    "2": "food_and_drinks",
+    "3": "travel_and_adventure"
+  }
+}

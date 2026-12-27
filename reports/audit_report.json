@@ -1,0 +1,50 @@
+{
+  "zip_path": "c:\\Users\\loq\\Downloads\\archive (1).zip",
+  "total_entries": 35227,
+  "source_folder_counts": {
+    "images/images/architecure": 8763,
+    "images/images/art and culture": 8750,
+    "images/images/food and d rinks": 8782,
+    "images/images/travel and  adventure": 8800,
+    "validation/validation/architecture": 37,
+    "validation/validation/art and culture": 30,
+    "validation/validation/food": 30,
+    "validation/validation/travel and adventure": 25
+  },
+  "valid_counts_by_class_before_dedup": {
+    "architecture": 8800,
+    "art_and_culture": 8780,
+    "food_and_drinks": 8812,
+    "travel_and_adventure": 8825
+  },
+  "corrupt_count": 0,
+  "corrupt_files_sample": [],
+  "tiny_files_lt_32px_count": 0,
+  "tiny_files_sample": [],
+  "formats": {
+    "JPEG": 33972,
+    "PNG": 1181,
+    "GIF": 60,
+    "MPO": 4
+  },
+  "modes": {
+    "RGB": 34871,
+    "L": 22,
+    "RGBA": 165,
+    "P": 146,
+    "CMYK": 13
+  },
+  "unique_sha256_count": 34125,
+  "within_class_exact_duplicates": 1092,
+  "cross_class_exact_duplicates_count": 0,
+  "cross_class_exact_duplicates_sample": [],
+  "unlabeled_test_count": 10,
+  "dimensions": {
+    "min_w": 100,
+    "median_w": 256,
+    "max_w": 7360,
+    "min_h": 92,
+    "median_h": 256,
+    "max_h": 6160
+  }
+}

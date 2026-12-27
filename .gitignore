@@ -1,0 +1,16 @@
+# Python & caches
+__pycache__/
+*.py[cod]
+.venv/
+.ipynb_checkpoints/
+
+# Local VS Code, tools & Keras/feature caches
+.vscode/
+.tools/
+.keras/
+results/cache/
+
+# Large split image folders (~2.5 GB); keep data/unlabeled_predict/ (10 sample images) for demo
+data/train/
+data/val/
+data/test/

@@ -1,0 +1,43 @@
+{
+  "random_seed": 42,
+  "split_ratios": {
+    "train": 0.8,
+    "val": 0.1,
+    "test": 0.1
+  },
+  "total_unique_labeled": 34125,
+  "skipped_exact_duplicates": 1092,
+  "skipped_corrupt": 0,
+  "standardized_to_rgb_count": 380,
+  "unlabeled_predict_count": 10,
+  "splits": {
+    "train": {
+      "architecture": 6863,
+      "art_and_culture": 6486,
+      "food_and_drinks": 6891,
+      "travel_and_adventure": 7060
+    },
+    "val": {
+      "architecture": 858,
+      "art_and_culture": 811,
+      "food_and_drinks": 861,
+      "travel_and_adventure": 882
+    },
+    "test": {
+      "architecture": 858,
+      "art_and_culture": 810,
+      "food_and_drinks": 862,
+      "travel_and_adventure": 883
+    }
+  },
+  "split_totals": {
+    "train": 27300,
+    "val": 3412,
+    "test": 3413
+  },
+  "leakage_check": {
+    "train_val_overlap": 0,
+    "train_test_overlap": 0,
+    "val_test_overlap": 0
+  }
+}
