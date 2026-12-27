@@ -122,6 +122,6 @@ Tiga model *Deep Learning* berbeda dan satu model *Ensemble* dibangun serta diba
 
 ## e. Tautan Demo Langsung
 
+- **Streamlit Community Cloud (Demo Publik 24 Jam)**: https://uap-machine-learning-culturelens-mjkd3u37kehtobjgzm6hid.streamlit.app/
 - **Repositori GitHub**: https://github.com/Yimoyy16/UAP-Machine-Learning-CultureLens
-- **Demo Lokal**: `http://localhost:8501` (setelah menjalankan `python -m streamlit run app.py`)
-- **Streamlit Community Cloud**: *Deploy dari repositori ini (`main` branch, main file `app.py`) lalu tambahkan URL publiknya di sini.*
+- **Demo Lokal**: `http://localhost:8501` (setelah menjalankan `python -m streamlit run app.py` atau `.\run_app.bat`)
