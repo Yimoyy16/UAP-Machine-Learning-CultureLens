@@ -36,8 +36,8 @@ Proyek ini membangun sistem klasifikasi gambar multi-kelas berbasis *Deep Learni
 
 1. **Clone repositori** dan masuk ke direktori proyek:
    ```bash
-   git clone <URL_REPOSITORI_GITHUB_ANDA>
-   cd ml-image-dataset
+   git clone https://github.com/Yimoyy16/UAP-Machine-Learning-CultureLens.git
+   cd UAP-Machine-Learning-CultureLens
    ```
 2. **Buat dan aktifkan virtual environment** (Python >= 3.10):
    ```bash
@@ -111,6 +111,8 @@ Tiga model *Deep Learning* berbeda dan satu model *Ensemble* dibangun serta diba
 - `Weighted Ensemble` menghasilkan skor tertinggi (**97,63%** akurasi, **97,61%** F1-Macro) dengan memadukan prediksi `MobileNetV2` (0,25) dan `ResNet50` (0,75), mereduksi kesalahan pada kelas yang secara visual mirip seperti `art_and_culture` vs `travel_and_adventure`.
 
 ### Grafik Evaluasi
+![Perbandingan Kinerja Model](results/charts/model_comparison.png)
+
 - Perbandingan Model: `results/charts/model_comparison.png`
 - Kurva Training: `results/charts/custom_cnn_history.png`, `results/charts/mobilenetv2_history.png`, `results/charts/resnet50_history.png`
 - Confusion Matrix: `results/charts/custom_cnn_confusion_matrix.png`, `results/charts/mobilenetv2_confusion_matrix.png`, `results/charts/resnet50_confusion_matrix.png`, `results/charts/ensemble_confusion_matrix.png`
@@ -120,5 +122,6 @@ Tiga model *Deep Learning* berbeda dan satu model *Ensemble* dibangun serta diba
 
 ## e. Tautan Demo Langsung
 
-- **Demo Lokal**: `http://localhost:8501` (setelah menjalankan `streamlit run app.py`)
-- **Streamlit Community Cloud**: *Tambahkan URL aplikasi setelah deploy dari repositori GitHub dengan main file `app.py`.*
+- **Repositori GitHub**: https://github.com/Yimoyy16/UAP-Machine-Learning-CultureLens
+- **Demo Lokal**: `http://localhost:8501` (setelah menjalankan `python -m streamlit run app.py`)
+- **Streamlit Community Cloud**: *Deploy dari repositori ini (`main` branch, main file `app.py`) lalu tambahkan URL publiknya di sini.*
