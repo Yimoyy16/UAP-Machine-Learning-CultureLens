@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import time
@@ -49,6 +50,7 @@ def load_all_models() -> dict:
         raw = np.load(ood_path)
         ood_stats = {k: raw[k] for k in raw.files}
 
+    gc.collect()
     return {
         "custom_cnn": custom_cnn,
         "mob_backbone": mob_backbone,

@@ -132,6 +132,21 @@ def get_cached_models():
 
 
 @st.cache_data
+def get_cached_manifest(split: str) -> pd.DataFrame:
+    return load_manifest(split)
+
+
+@st.cache_data
+def get_cached_available_manifest(split: str) -> tuple[pd.DataFrame, bool]:
+    return load_available_manifest(split)
+
+
+@st.cache_data
+def get_cached_cloud_lookup() -> dict[str, str]:
+    return build_cloud_lookup()
+
+
+@st.cache_data
 def get_reports_and_metrics():
     comp_df = pd.read_csv(RESULTS_DIR / "model_comparison.csv")
     audit = json.loads((REPORTS_DIR / "audit_report.json").read_text(encoding="utf-8"))
@@ -215,13 +230,13 @@ def render_inference_tab(
             pil_img = Image.open(uploaded)
             caption = uploaded.name
     elif source_mode == "Sampel Uji Tanpa Label (10 Gambar)":
-        unlabeled_df = load_manifest("unlabeled_predict")
+        unlabeled_df = get_cached_manifest("unlabeled_predict")
         chosen = st.selectbox("Pilih file sampel uji", unlabeled_df["filepath"].tolist())
         row = unlabeled_df[unlabeled_df["filepath"] == chosen].iloc[0]
         pil_img = Image.open(row["abs_path"])
         caption = chosen
     else:
-        test_df, is_cloud_sample = load_available_manifest("test")
+        test_df, is_cloud_sample = get_cached_available_manifest("test")
         chosen_cls = st.selectbox("Filter kelas aktual", ensemble_cfg["classes"])
         sub_df = test_df[test_df["class_name"] == chosen_cls].reset_index(drop=True)
         if is_cloud_sample:
@@ -435,7 +450,7 @@ def render_comparison_tab(comp_df: pd.DataFrame, ensemble_cfg: dict) -> None:
         st.divider()
         st.subheader("Analisis Kesalahan Prediksi (Error Analysis)")
         preds_npz = np.load(pred_npz_path)
-        test_df = load_manifest("test")
+        test_df = get_cached_manifest("test")
         probs = preds_npz[inspect_key]
         y_true = preds_npz["y_test"]
         y_pred = np.argmax(probs, axis=1)
@@ -444,7 +459,7 @@ def render_comparison_tab(comp_df: pd.DataFrame, ensemble_cfg: dict) -> None:
 
         if len(mis_idx) > 0:
             classes = ensemble_cfg["classes"]
-            cloud_lookup = build_cloud_lookup()
+            cloud_lookup = get_cached_cloud_lookup()
             resolved_items = []
             for idx_val in mis_idx:
                 idx = int(idx_val)
@@ -505,7 +520,7 @@ def render_dataset_tab(audit: dict, summary: dict) -> None:
 
     st.markdown("### Galeri Sampel Dataset Bersih")
     g_split = st.selectbox("Split", ["train", "val", "test"])
-    g_df, is_cloud_gallery = load_available_manifest(g_split)
+    g_df, is_cloud_gallery = get_cached_available_manifest(g_split)
     g_cls = st.selectbox("Kelas", sorted(g_df["class_name"].unique()))
     sub = g_df[g_df["class_name"] == g_cls].head(6)
     if is_cloud_gallery:

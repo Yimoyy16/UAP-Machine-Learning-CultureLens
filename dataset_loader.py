@@ -28,9 +28,11 @@ def load_manifest(split: str = "all") -> pd.DataFrame:
 
 def load_available_manifest(split: str) -> tuple[pd.DataFrame, bool]:
     """Return full split manifest if local images exist, otherwise curated cloud_samples manifest."""
-    df = load_manifest(split)
-    if not df.empty and Path(df.iloc[0]["abs_path"]).is_file():
-        return df, False
+    split_dir = DATA_DIR / split
+    if split_dir.is_dir():
+        df = load_manifest(split)
+        if not df.empty and Path(df.iloc[0]["abs_path"]).is_file():
+            return df, False
 
     cloud_csv = MANIFESTS_DIR / "cloud_samples.csv"
     if cloud_csv.is_file():
@@ -38,7 +40,7 @@ def load_available_manifest(split: str) -> tuple[pd.DataFrame, bool]:
         cdf = cdf[cdf["split"] == split].reset_index(drop=True)
         cdf["abs_path"] = cdf["filepath"].apply(lambda p: str(PROJECT_DIR / p))
         return cdf, True
-    return df, True
+    return load_manifest(split), True
 
 
 def build_cloud_lookup() -> dict[str, str]:
