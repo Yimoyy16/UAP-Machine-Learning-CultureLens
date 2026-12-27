@@ -17,7 +17,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from PIL import Image
 
-from dataset_loader import load_manifest
+from dataset_loader import build_cloud_lookup, load_available_manifest, load_manifest
 from utils.inference import (
     CLASS_DISPLAY,
     load_all_models,
@@ -171,9 +171,10 @@ def render_sidebar(summary: dict, comp_df: pd.DataFrame) -> tuple[str, bool, flo
         st.divider()
         st.markdown("### 📌 Ringkasan Dataset")
         st.metric("Total Gambar Bersih", f"{summary['total_unique_labeled']:,}")
-        col1, col2 = st.columns(2)
-        col1.metric("Train (80%)", f"{summary['split_totals']['train']:,}")
-        col2.metric("Val/Test", f"{summary['split_totals']['val']:,}/{summary['split_totals']['test']:,}")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Train", f"{summary['split_totals']['train']:,}")
+        c2.metric("Val", f"{summary['split_totals']['val']:,}")
+        c3.metric("Test", f"{summary['split_totals']['test']:,}")
 
         best_row = comp_df.sort_values("test_accuracy", ascending=False).iloc[0]
         st.success(
@@ -220,17 +221,21 @@ def render_inference_tab(
         pil_img = Image.open(row["abs_path"])
         caption = chosen
     else:
-        test_df = load_manifest("test")
+        test_df, is_cloud_sample = load_available_manifest("test")
         chosen_cls = st.selectbox("Filter kelas aktual", ensemble_cfg["classes"])
         sub_df = test_df[test_df["class_name"] == chosen_cls].reset_index(drop=True)
-        idx = st.slider("Pilih indeks sampel", 0, min(49, len(sub_df) - 1), 0)
+        if is_cloud_sample:
+            st.caption(f"Menampilkan {len(sub_df)} sampel uji terlabel untuk kelas `{chosen_cls}` (mode cloud).")
+        max_idx = max(0, min(49, len(sub_df) - 1))
+        idx = st.slider("Pilih indeks sampel", 0, max_idx, 0) if max_idx > 0 else 0
         row = sub_df.iloc[idx]
         if Path(row["abs_path"]).is_file():
             pil_img = Image.open(row["abs_path"])
             ground_truth = row["class_name"]
-            caption = f"{row['filepath']} (Aktual: {ground_truth})"
+            shown_name = row["original_filepath"] if is_cloud_sample and "original_filepath" in row else row["filepath"]
+            caption = f"{shown_name} (Aktual: {ground_truth})"
         else:
-            st.warning("Folder `data/test/` tidak tersedia di environment ini (mis. deploy cloud). Gunakan mode **Upload Gambar Sendiri** atau **Sampel Uji Tanpa Label**.")
+            st.warning("Sampel gambar uji tidak ditemukan.")
             return
 
     if pil_img is None:
@@ -439,15 +444,22 @@ def render_comparison_tab(comp_df: pd.DataFrame, ensemble_cfg: dict) -> None:
 
         if len(mis_idx) > 0:
             classes = ensemble_cfg["classes"]
-            sample_n = min(6, len(mis_idx))
-            has_local_imgs = Path(test_df.iloc[int(mis_idx[0])]["abs_path"]).is_file()
-            if has_local_imgs:
+            cloud_lookup = build_cloud_lookup()
+            resolved_items = []
+            for idx_val in mis_idx:
+                idx = int(idx_val)
+                row = test_df.iloc[idx]
+                img_path = row["abs_path"] if Path(row["abs_path"]).is_file() else cloud_lookup.get(row["filepath"], "")
+                if img_path and Path(img_path).is_file():
+                    resolved_items.append((idx, img_path))
+                if len(resolved_items) >= 6:
+                    break
+
+            if resolved_items:
                 cols = st.columns(3)
-                for i in range(sample_n):
-                    idx = int(mis_idx[i])
-                    row = test_df.iloc[idx]
+                for i, (idx, img_path) in enumerate(resolved_items):
                     with cols[i % 3]:
-                        st.image(row["abs_path"], width="stretch")
+                        st.image(img_path, width="stretch")
                         st.caption(
                             f"Aktual: **{classes[int(y_true[idx])]}** | "
                             f"Prediksi: **{classes[int(y_pred[idx])]}** ({probs[idx, int(y_pred[idx])]*100:.1f}%)"
@@ -493,9 +505,11 @@ def render_dataset_tab(audit: dict, summary: dict) -> None:
 
     st.markdown("### Galeri Sampel Dataset Bersih")
     g_split = st.selectbox("Split", ["train", "val", "test"])
-    g_df = load_manifest(g_split)
+    g_df, is_cloud_gallery = load_available_manifest(g_split)
     g_cls = st.selectbox("Kelas", sorted(g_df["class_name"].unique()))
     sub = g_df[g_df["class_name"] == g_cls].head(6)
+    if is_cloud_gallery:
+        st.caption(f"Menampilkan sampel terkurasi untuk split `{g_split}` (mode cloud).")
     if not sub.empty and Path(sub.iloc[0]["abs_path"]).is_file():
         cols = st.columns(3)
         for idx, (_, r) in enumerate(sub.iterrows()):
@@ -503,7 +517,6 @@ def render_dataset_tab(audit: dict, summary: dict) -> None:
                 st.image(r["abs_path"], width="stretch")
                 st.caption(f"{Path(r['filepath']).name} ({r['width']}×{r['height']}, {r['format']})")
     else:
-        st.info("Galeri foto lokal tersedia jika folder `data/{train,val,test}/` ada di disk (tidak disertakan di repositori GitHub karena ukuran >2 GB).")
         st.dataframe(sub[["filepath", "width", "height", "format"]], hide_index=True, width="stretch")
 
 

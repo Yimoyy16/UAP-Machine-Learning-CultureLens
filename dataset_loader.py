@@ -19,11 +19,38 @@ def get_label_map() -> dict:
 
 
 def load_manifest(split: str = "all") -> pd.DataFrame:
-    """Load dataset manifest DataFrame for 'train', 'val', 'test', 'unlabeled_predict', or 'all'."""
+    """Load dataset manifest DataFrame for 'train', 'val', 'test', 'unlabeled_predict', 'cloud_samples', or 'all'."""
     name = "all_samples.csv" if split == "all" else f"{split}.csv"
     df = pd.read_csv(MANIFESTS_DIR / name)
     df["abs_path"] = df["filepath"].apply(lambda p: str(PROJECT_DIR / p))
     return df
+
+
+def load_available_manifest(split: str) -> tuple[pd.DataFrame, bool]:
+    """Return full split manifest if local images exist, otherwise curated cloud_samples manifest."""
+    df = load_manifest(split)
+    if not df.empty and Path(df.iloc[0]["abs_path"]).is_file():
+        return df, False
+
+    cloud_csv = MANIFESTS_DIR / "cloud_samples.csv"
+    if cloud_csv.is_file():
+        cdf = pd.read_csv(cloud_csv)
+        cdf = cdf[cdf["split"] == split].reset_index(drop=True)
+        cdf["abs_path"] = cdf["filepath"].apply(lambda p: str(PROJECT_DIR / p))
+        return cdf, True
+    return df, True
+
+
+def build_cloud_lookup() -> dict[str, str]:
+    """Map original_filepath -> absolute path of curated cloud sample image."""
+    cloud_csv = MANIFESTS_DIR / "cloud_samples.csv"
+    if not cloud_csv.is_file():
+        return {}
+    cdf = pd.read_csv(cloud_csv)
+    return {
+        row["original_filepath"]: str(PROJECT_DIR / row["filepath"])
+        for _, row in cdf.iterrows()
+    }
 
 
 def load_keras_datasets(
