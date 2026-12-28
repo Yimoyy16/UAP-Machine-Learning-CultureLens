@@ -174,13 +174,9 @@ def get_models_for_inference(
     if need_cnn:
         models["custom_cnn"] = get_custom_cnn()
     if need_mob:
-        mob_b, mob_h = get_mobilenet()
-        models["mob_backbone"] = mob_b
-        models["mob_head"] = mob_h
+        models["mobilenetv2"] = get_mobilenet()
     if need_res:
-        res_b, res_h = get_resnet50()
-        models["res_backbone"] = res_b
-        models["res_head"] = res_h
+        models["resnet50"] = get_resnet50()
     if use_ood_guard and need_mob and need_res:
         models["ood_stats"] = get_ood_stats()
     return models
@@ -250,12 +246,11 @@ def get_error_analysis_samples(inspect_key: str) -> tuple[int, int, list[dict]]:
 def render_sidebar(summary: dict, comp_df: pd.DataFrame) -> tuple[str, bool, float, bool, bool]:
     with st.sidebar:
         st.markdown("### ⚙️ Konfigurasi Inferensi")
-        default_model_idx = 2 if IS_CLOUD_LINUX else 0
         selected_label = st.selectbox(
             "Pilih Model Prediksi",
             list(MODEL_OPTIONS.keys()),
-            index=default_model_idx,
-            help="Weighted Ensemble menggabungkan MobileNetV2 & ResNet50. Di Cloud gratis, default memakai MobileNetV2 (97,10% akurasi) agar hemat RAM.",
+            index=0,
+            help="Weighted Ensemble menggabungkan probabilitas MobileNetV2 & ResNet50 dengan runtime ringan FP16 TFLite.",
         )
         use_tta = st.toggle(
             "Test-Time Augmentation (TTA)",
@@ -278,8 +273,8 @@ def render_sidebar(summary: dict, comp_df: pd.DataFrame) -> tuple[str, bool, flo
         )
         compare_all = st.toggle(
             "Bandingkan Semua Model saat Prediksi",
-            value=not IS_CLOUD_LINUX,
-            help="Menjalankan Custom CNN, MobileNetV2, ResNet50, dan Ensemble sekaligus. Matikan di Cloud gratis agar hemat RAM.",
+            value=True,
+            help="Menjalankan Custom CNN, MobileNetV2, ResNet50, dan Weighted Ensemble sekaligus (ringan dengan FP16 TFLite).",
         )
 
         st.divider()

@@ -1,10 +1,11 @@
-"""Model loading, OOD detection, and single-image inference utilities for Streamlit."""
+"""Model loading, OOD detection, and single-image inference utilities (LiteRT / TFLite + Keras fallback)."""
 
 from __future__ import annotations
 
 import gc
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -25,6 +26,38 @@ CLASS_DISPLAY = {
 }
 
 
+def _create_tflite_interpreter(model_path: Path):
+    """Create a LiteRT / TFLite interpreter without requiring full TensorFlow on Linux."""
+    try:
+        from ai_edge_litert.interpreter import Interpreter
+    except ImportError:
+        import tensorflow as tf
+
+        Interpreter = tf.lite.Interpreter
+
+    interp = Interpreter(model_path=str(model_path))
+    interp.allocate_tensors()
+    in_det = interp.get_input_details()[0]
+    out_dets = interp.get_output_details()
+    probs_idx = None
+    feats_idx = None
+    for d in out_dets:
+        dim = int(d["shape"][-1])
+        if dim == 4:
+            probs_idx = d["index"]
+        else:
+            feats_idx = d["index"]
+    return {
+        "kind": "tflite",
+        "interpreter": interp,
+        "lock": threading.Lock(),
+        "input_index": in_det["index"],
+        "input_size": (int(in_det["shape"][1]), int(in_det["shape"][2])),
+        "probs_index": probs_idx,
+        "feats_index": feats_idx,
+    }
+
+
 def load_ensemble_config() -> dict:
     return json.loads((MODELS_DIR / "ensemble_config.json").read_text(encoding="utf-8"))
 
@@ -38,14 +71,22 @@ def load_ood_stats() -> dict | None:
 
 
 def load_custom_cnn_model():
+    tflite_path = MODELS_DIR / "custom_cnn.tflite"
+    if tflite_path.is_file():
+        return _create_tflite_interpreter(tflite_path)
+
     import tensorflow as tf
 
     model = tf.keras.models.load_model(MODELS_DIR / "custom_cnn.keras")
     gc.collect()
-    return model
+    return {"kind": "keras_cnn", "model": model, "input_size": tuple(int(d) for d in model.input_shape[1:3])}
 
 
-def load_mobilenet_models() -> tuple:
+def load_mobilenet_models():
+    tflite_path = MODELS_DIR / "mobilenetv2.tflite"
+    if tflite_path.is_file():
+        return _create_tflite_interpreter(tflite_path)
+
     import tensorflow as tf
 
     backbone = tf.keras.applications.MobileNetV2(
@@ -53,10 +94,14 @@ def load_mobilenet_models() -> tuple:
     )
     head = tf.keras.models.load_model(MODELS_DIR / "mobilenetv2_head.keras")
     gc.collect()
-    return backbone, head
+    return {"kind": "keras_transfer", "backbone": backbone, "head": head, "preprocess": "mobilenetv2"}
 
 
-def load_resnet_models() -> tuple:
+def load_resnet_models():
+    tflite_path = MODELS_DIR / "resnet50.tflite"
+    if tflite_path.is_file():
+        return _create_tflite_interpreter(tflite_path)
+
     import tensorflow as tf
 
     backbone = tf.keras.applications.ResNet50(
@@ -64,25 +109,19 @@ def load_resnet_models() -> tuple:
     )
     head = tf.keras.models.load_model(MODELS_DIR / "resnet50_head.keras")
     gc.collect()
-    return backbone, head
+    return {"kind": "keras_transfer", "backbone": backbone, "head": head, "preprocess": "resnet50"}
 
 
 def load_all_models() -> dict:
-    """Load Custom CNN, MobileNetV2, ResNet50 (backbones + heads), and OOD stats."""
-    custom_cnn = load_custom_cnn_model()
-    mob_backbone, mob_head = load_mobilenet_models()
-    res_backbone, res_head = load_resnet_models()
-    ood_stats = load_ood_stats()
-
-    gc.collect()
-    return {
-        "custom_cnn": custom_cnn,
-        "mob_backbone": mob_backbone,
-        "mob_head": mob_head,
-        "res_backbone": res_backbone,
-        "res_head": res_head,
-        "ood_stats": ood_stats,
+    """Load Custom CNN, MobileNetV2, ResNet50, and OOD stats."""
+    models = {
+        "custom_cnn": load_custom_cnn_model(),
+        "mobilenetv2": load_mobilenet_models(),
+        "resnet50": load_resnet_models(),
+        "ood_stats": load_ood_stats(),
     }
+    gc.collect()
+    return models
 
 
 def _to_rgb_array(pil_img: Image.Image, size: tuple[int, int]) -> np.ndarray:
@@ -121,22 +160,49 @@ def _compute_ood_metrics(
     return maha_dist, res_norm, maha_thr, res_thr
 
 
-def _forward_with_tta(
-    pil_img: Image.Image,
-    size: tuple[int, int],
-    forward_fn,
-    use_tta: bool,
-) -> tuple[np.ndarray, np.ndarray | None]:
-    arr = _to_rgb_array(pil_img, size)
-    if not use_tta:
-        batch = np.expand_dims(arr, axis=0)
-        probs, feats = forward_fn(batch)
-        return probs[0], (feats if feats is not None else None)
-    flipped = np.fliplr(arr)
-    batch = np.stack([arr, flipped], axis=0)
-    probs, feats = forward_fn(batch)
-    feat_mean = np.mean(feats, axis=0, keepdims=True) if feats is not None else None
-    return np.mean(probs, axis=0), feat_mean
+def _run_model_bundle(bundle: dict, pil_img: Image.Image, use_tta: bool) -> tuple[np.ndarray, np.ndarray | None]:
+    """Execute single-image (or 2-view TTA) inference on a TFLite or Keras model bundle."""
+    kind = bundle["kind"]
+    if kind == "tflite":
+        size = bundle["input_size"]
+        arr = _to_rgb_array(pil_img, size)
+        views = [arr, np.fliplr(arr)] if use_tta else [arr]
+        interp = bundle["interpreter"]
+        in_idx = bundle["input_index"]
+        p_idx = bundle["probs_index"]
+        f_idx = bundle["feats_index"]
+
+        probs_list = []
+        feats_list = []
+        with bundle["lock"]:
+            for v in views:
+                interp.set_tensor(in_idx, np.expand_dims(v, axis=0))
+                interp.invoke()
+                probs_list.append(interp.get_tensor(p_idx)[0].copy())
+                if f_idx is not None:
+                    feats_list.append(interp.get_tensor(f_idx)[0].copy())
+
+        prob_mean = np.mean(probs_list, axis=0)
+        feat_mean = np.mean(feats_list, axis=0, keepdims=True) if feats_list else None
+        return prob_mean, feat_mean
+
+    import tensorflow as tf
+
+    if kind == "keras_cnn":
+        arr = _to_rgb_array(pil_img, bundle["input_size"])
+        batch = np.stack([arr, np.fliplr(arr)], axis=0) if use_tta else np.expand_dims(arr, axis=0)
+        probs = bundle["model"](batch, training=False).numpy()
+        return np.mean(probs, axis=0), None
+
+    arr = _to_rgb_array(pil_img, (224, 224))
+    batch = np.stack([arr, np.fliplr(arr)], axis=0) if use_tta else np.expand_dims(arr, axis=0)
+    if bundle["preprocess"] == "mobilenetv2":
+        x = tf.keras.applications.mobilenet_v2.preprocess_input(batch.copy())
+    else:
+        x = tf.keras.applications.resnet50.preprocess_input(batch.copy())
+    feats = bundle["backbone"](x, training=False).numpy()
+    probs = bundle["head"](feats, training=False).numpy()
+    return np.mean(probs, axis=0), np.mean(feats, axis=0, keepdims=True)
 
 
 def predict_image(
@@ -149,8 +215,6 @@ def predict_image(
     use_ood_guard: bool = True,
 ) -> dict:
     """Run inference using whichever models are provided in `models`, plus OOD check."""
-    import tensorflow as tf
-
     classes = ensemble_cfg["classes"]
     weights = ensemble_cfg["weights"]
     by_model: dict[str, dict] = {}
@@ -161,39 +225,19 @@ def predict_image(
     p_res = None
     f_res = None
 
-    if "custom_cnn" in models and models["custom_cnn"] is not None:
-        cnn_size = tuple(int(d) for d in models["custom_cnn"].input_shape[1:3])
-
-        def _run_cnn(batch: np.ndarray) -> tuple[np.ndarray, None]:
-            probs = models["custom_cnn"](batch, training=False).numpy()
-            return probs, None
-
+    if models.get("custom_cnn") is not None:
         t0 = time.perf_counter()
-        p_cnn, _ = _forward_with_tta(pil_img, cnn_size, _run_cnn, use_tta)
+        p_cnn, _ = _run_model_bundle(models["custom_cnn"], pil_img, use_tta)
         by_model["custom_cnn"] = {"probs": p_cnn, "latency_ms": (time.perf_counter() - t0) * 1000.0}
 
-    if "mob_backbone" in models and models["mob_backbone"] is not None:
-
-        def _run_mob(batch: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-            x = tf.keras.applications.mobilenet_v2.preprocess_input(batch.copy())
-            feats = models["mob_backbone"](x, training=False).numpy()
-            probs = models["mob_head"](feats, training=False).numpy()
-            return probs, feats
-
+    if models.get("mobilenetv2") is not None:
         t1 = time.perf_counter()
-        p_mob, f_mob = _forward_with_tta(pil_img, (224, 224), _run_mob, use_tta)
+        p_mob, f_mob = _run_model_bundle(models["mobilenetv2"], pil_img, use_tta)
         by_model["mobilenetv2"] = {"probs": p_mob, "latency_ms": (time.perf_counter() - t1) * 1000.0}
 
-    if "res_backbone" in models and models["res_backbone"] is not None:
-
-        def _run_res(batch: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-            x = tf.keras.applications.resnet50.preprocess_input(batch.copy())
-            feats = models["res_backbone"](x, training=False).numpy()
-            probs = models["res_head"](feats, training=False).numpy()
-            return probs, feats
-
+    if models.get("resnet50") is not None:
         t2 = time.perf_counter()
-        p_res, f_res = _forward_with_tta(pil_img, (224, 224), _run_res, use_tta)
+        p_res, f_res = _run_model_bundle(models["resnet50"], pil_img, use_tta)
         by_model["resnet50"] = {"probs": p_res, "latency_ms": (time.perf_counter() - t2) * 1000.0}
 
     if p_mob is not None and p_res is not None:

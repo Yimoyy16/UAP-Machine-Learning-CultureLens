@@ -1,0 +1,5 @@
+-r requirements.txt
+tensorflow>=2.18.0
+scikit-learn>=1.5.0
+matplotlib>=3.9.0
+joblib>=1.4.0

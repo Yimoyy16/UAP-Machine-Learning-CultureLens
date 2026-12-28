@@ -49,15 +49,20 @@ Proyek ini membangun sistem klasifikasi gambar multi-kelas berbasis *Deep Learni
    ```
 3. **Instal dependensi**:
    ```bash
+   # Untuk menjalankan aplikasi web (ringan dengan FP16 TFLite / LiteRT):
    pip install -r requirements.txt
+
+   # Tambahan jika ingin melatih ulang model dari awal:
+   pip install -r requirements-train.txt
    ```
-4. **Siapkan dataset & latih ulang model** (opsional jika model di `models/` dan hasil di `results/` sudah tersedia):
+4. **Siapkan dataset, latih ulang, & ekspor TFLite** (opsional jika model di `models/` dan hasil di `results/` sudah tersedia):
    ```bash
    python scripts/build_dataset.py
    python scripts/verify_dataset.py
    python scripts/train_models.py
+   python scripts/export_tflite.py
    ```
-5. **Jalankan aplikasi web Streamlit**:
+5. **Jalankan aplikasi web Streamlit** (atau deploy 24 jam via **Streamlit Community Cloud** / **Render Free Tier** menggunakan `Dockerfile` & `render.yaml`):
    ```bash
    python -m streamlit run app.py
    ```
